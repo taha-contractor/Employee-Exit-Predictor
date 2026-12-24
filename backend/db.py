@@ -53,3 +53,28 @@ def get_history(limit=50):
     ).fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+def save_predictions_bulk(rows: list[dict]):
+    """rows: list of dicts with keys matching the predictions table columns
+       (satisfaction_level, last_evaluation, ..., department, salary,
+        probability, will_leave, risk_label)."""
+    if not rows:
+        return
+    conn = sqlite3.connect(DB)
+    conn.executemany("""
+        INSERT INTO predictions (
+            created_at, satisfaction_level, last_evaluation,
+            number_project, average_monthly_hours, time_spend_company,
+            work_accident, promotion_last_5years, department, salary,
+            probability, will_leave, risk_label
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+    """, [(
+        datetime.utcnow().isoformat(),
+        r["satisfaction_level"], r["last_evaluation"],
+        r["number_project"], r["average_monthly_hours"],
+        r["time_spend_company"], r["work_accident"],
+        r["promotion_last_5years"], r["department"],
+        r["salary"], r["probability"], r["will_leave"], r["risk_label"],
+    ) for r in rows])
+    conn.commit()
+    conn.close()

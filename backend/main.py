@@ -3,10 +3,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import joblib
 import pandas as pd
-
+from fastapi import UploadFile, File
+import io
+from db import init_db, save_prediction, save_predictions_bulk, get_history
 from schemas import EmployeeInput, PredictionOutput
 from explain import explain_instance
-from db import init_db, save_prediction, get_history
 
 app = FastAPI(title="HR Attrition Prediction API", version="1.0.0")
 
@@ -103,27 +104,161 @@ def history(limit: int = 50):
 def model_info():
     return {
         "model": "RandomForestClassifier (tuned)",
+        "algorithm": "Bagging ensemble of 500 decision trees",
         "params": {
             "n_estimators": 500,
             "max_depth": 20,
             "min_samples_leaf": 2,
+            "class_weight": "balanced",
         },
-        "cv_roc_auc": 0.992,
-        "test_roc_auc": 0.992,
-        "precision_left": 0.99,
-        "recall_left": 0.96,
-        "f1_left": 0.98,
-        "feature_importance": {
-            "satisfaction_level": 0.2904,
-            "time_spend_company": 0.2435,
-            "average_monthly_hours": 0.1573,
-            "number_project": 0.1473,
-            "last_evaluation": 0.1299,
+        "metrics": {
+            "cv_roc_auc": 0.992,
+            "test_roc_auc": 0.992,
+            "accuracy": 0.99,
+            "precision_left": 0.99,
+            "recall_left": 0.96,
+            "f1_left": 0.98,
         },
-        "training_data": "HR_Data.csv (~15k rows, 10 features)",
+        "confusion_matrix": {
+            "true_stay_pred_stay": 2281,
+            "true_stay_pred_leave": 5,
+            "true_leave_pred_stay": 29,
+            "true_leave_pred_leave": 685,
+        },
+        "feature_importance": [
+            {"feature": "satisfaction_level", "importance": 0.2904},
+            {"feature": "time_spend_company", "importance": 0.2435},
+            {"feature": "average_monthly_hours", "importance": 0.1573},
+            {"feature": "number_project", "importance": 0.1473},
+            {"feature": "last_evaluation", "importance": 0.1299},
+            {"feature": "work_accident", "importance": 0.0113},
+            {"feature": "department_technical", "importance": 0.0038},
+            {"feature": "department_sales", "importance": 0.0033},
+            {"feature": "department_support", "importance": 0.0025},
+            {"feature": "promotion_last_5years", "importance": 0.0021},
+        ],
+        "training_data": {
+            "source": "HR_comma_sep.csv",
+            "rows": 14999,
+            "features": 9,
+            "target": "left",
+            "class_balance": "76% stay / 24% leave",
+        },
         "limitations": [
             "Single-company dataset; generalizability unknown",
-            "Duplicates retained by design",
+            "Duplicate rows retained by design (~3,000 exact duplicates)",
             "No threshold tuning; 0.5 cutoff used",
+            "Ensemble hyperparameters tuned on a limited grid",
         ],
+    }
+
+@app.get("/analytics")
+def analytics():
+    rows = get_history(limit=5000)
+    if not rows:
+        return {
+            "total": 0,
+            "risk_distribution": [],
+            "by_department": [],
+            "avg_probability": 0,
+            "trend": [],
+        }
+
+    # Risk distribution
+    risk_counts = {"Low": 0, "Medium": 0, "High": 0}
+    for r in rows:
+        risk_counts[r["risk_label"]] = risk_counts.get(r["risk_label"], 0) + 1
+
+    # By department
+    dept = {}
+    for r in rows:
+        d = r["department"]
+        dept[d] = dept.get(d, 0) + 1
+    by_dept = sorted(
+        [{"department": k, "count": v} for k, v in dept.items()],
+        key=lambda x: x["count"], reverse=True,
+    )
+
+    # Average probability
+    avg_prob = sum(r["probability"] for r in rows) / len(rows)
+
+    # Trend: last 20 predictions (chronological)
+    trend = [
+        {
+            "time": r["created_at"][11:19],
+            "probability": r["probability"],
+        }
+        for r in reversed(rows[-20:])
+    ]
+
+    return {
+        "total": len(rows),
+        "risk_distribution": [
+            {"name": k, "value": v} for k, v in risk_counts.items()
+        ],
+        "by_department": by_dept,
+        "avg_probability": round(avg_prob, 4),
+        "trend": trend,
+    }
+
+@app.post("/predict/batch")
+async def predict_batch(file: UploadFile = File(...)):
+    raw = await file.read()
+    try:
+        df = pd.read_csv(io.BytesIO(raw))
+    except Exception as e:
+        return {"error": f"Could not parse CSV: {e}"}
+
+    required = [
+        "satisfaction_level", "last_evaluation", "number_project",
+        "average_monthly_hours", "time_spend_company",
+        "work_accident", "promotion_last_5years",
+        "department", "salary",
+    ]
+    missing = [c for c in required if c not in df.columns]
+    if missing:
+        return {"error": f"Missing columns: {missing}"}
+
+    # Encode salary as ordinal (same mapping used in training)
+    df_in = df.copy()
+    df_in["salary"] = df_in["salary"].map(SALARY_MAP)
+    if df_in["salary"].isna().any():
+        return {"error": "salary must be one of: low, medium, high"}
+
+    probs = model.predict_proba(df_in[required])[:, 1]
+    df["probability"] = probs.round(4)
+    df["will_leave"] = (probs >= 0.5).astype(int)
+    df["risk_label"] = [
+        "High" if p >= 0.7 else "Medium" if p >= 0.4 else "Low"
+        for p in probs
+    ]
+
+    # Save each scored row to SQLite so History + Dashboard include it
+    bulk_rows = []
+    for _, r in df.iterrows():
+        bulk_rows.append({
+            "satisfaction_level": float(r["satisfaction_level"]),
+            "last_evaluation": float(r["last_evaluation"]),
+            "number_project": int(r["number_project"]),
+            "average_monthly_hours": int(r["average_monthly_hours"]),
+            "time_spend_company": int(r["time_spend_company"]),
+            "work_accident": int(r["work_accident"]),
+            "promotion_last_5years": int(r["promotion_last_5years"]),
+            "department": str(r["department"]),
+            "salary": str(r["salary"]),
+            "probability": float(r["probability"]),
+            "will_leave": int(r["will_leave"]),
+            "risk_label": str(r["risk_label"]),
+        })
+    save_predictions_bulk(bulk_rows)
+
+    out = io.StringIO()
+    df.to_csv(out, index=False)
+
+    return {
+        "rows": len(df),
+        "high_risk": int((df["risk_label"] == "High").sum()),
+        "medium_risk": int((df["risk_label"] == "Medium").sum()),
+        "low_risk": int((df["risk_label"] == "Low").sum()),
+        "csv": out.getvalue(),
     }

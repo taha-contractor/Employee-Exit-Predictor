@@ -1,6 +1,10 @@
 import { useState, useEffect } from "react";
 import axios from "axios";
 import "./App.css";
+import {
+  BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
+  PieChart, Pie, Cell, LineChart, Line, CartesianGrid,
+} from "recharts";
 
 const API = "http://localhost:8000";
 
@@ -69,6 +73,56 @@ export default function App() {
     }
   };
 
+  const [batchResult, setBatchResult] = useState(null);
+  const [batchLoading, setBatchLoading] = useState(false);
+  const [batchError, setBatchError] = useState("");
+
+  const handleBatch = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBatchLoading(true);
+    setBatchError("");
+    setBatchResult(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await axios.post(`${API}/predict/batch`, fd, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      if (res.data.error) {
+        setBatchError(res.data.error);
+      } else {
+        setBatchResult(res.data);
+      }
+    } catch {
+      setBatchError("Batch upload failed. Is the backend running on :8000?");
+    } finally {
+      setBatchLoading(false);
+    }
+  };
+
+  const downloadBatchCsv = () => {
+    if (!batchResult?.csv) return;
+    const blob = new Blob([batchResult.csv], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "hr_attrition_predictions.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const [analytics, setAnalytics] = useState(null);
+
+  const loadAnalytics = async () => {
+    try {
+      const res = await axios.get(`${API}/analytics`);
+      setAnalytics(res.data);
+    } catch {
+      setAnalytics(null);
+    }
+  };
+
   const loadModelInfo = async () => {
     try {
       const res = await axios.get(`${API}/model-info`);
@@ -81,14 +135,15 @@ export default function App() {
   useEffect(() => {
     if (view === "history") loadHistory();
     if (view === "model") loadModelInfo();
+    if (view === "dashboard") loadAnalytics();
   }, [view]);
 
   const riskClass =
     result?.risk_label === "High"
       ? "risk-high"
       : result?.risk_label === "Medium"
-      ? "risk-medium"
-      : "risk-low";
+        ? "risk-medium"
+        : "risk-low";
 
   return (
     <div className="page">
@@ -99,13 +154,16 @@ export default function App() {
           model (AUC 0.992).
         </p>
         <nav className="tabs">
-          {["predict", "history", "model"].map((v) => (
+          {["predict", "batch", "dashboard", "history", "model"].map((v) => (
             <button
               key={v}
               className={view === v ? "tab active" : "tab"}
               onClick={() => setView(v)}
             >
-              {v === "predict" ? "Predict" : v === "history" ? "History" : "Model Card"}
+              {v === "predict" ? "Predict"
+                : v === "batch" ? "Batch"
+                  : v === "dashboard" ? "Dashboard"
+                    : v === "history" ? "History" : "Model Card"}
             </button>
           ))}
         </nav>
@@ -117,31 +175,31 @@ export default function App() {
             <label>
               Satisfaction level
               <input name="satisfaction_level" type="number" step="0.01" min="0" max="1"
-                     value={form.satisfaction_level} onChange={update} />
+                value={form.satisfaction_level} onChange={update} />
             </label>
 
             <label>
               Last evaluation
               <input name="last_evaluation" type="number" step="0.01" min="0" max="1"
-                     value={form.last_evaluation} onChange={update} />
+                value={form.last_evaluation} onChange={update} />
             </label>
 
             <label>
               Number of projects
               <input name="number_project" type="number" min="1" max="20"
-                     value={form.number_project} onChange={update} />
+                value={form.number_project} onChange={update} />
             </label>
 
             <label>
               Average monthly hours
               <input name="average_monthly_hours" type="number" min="50" max="400"
-                     value={form.average_monthly_hours} onChange={update} />
+                value={form.average_monthly_hours} onChange={update} />
             </label>
 
             <label>
               Time at company (years)
               <input name="time_spend_company" type="number" min="1" max="20"
-                     value={form.time_spend_company} onChange={update} />
+                value={form.time_spend_company} onChange={update} />
             </label>
 
             <label>
@@ -161,17 +219,17 @@ export default function App() {
             <label className="checkbox">
               Work accident
               <input name="work_accident" type="checkbox"
-                     checked={form.work_accident === 1}
-                     onChange={(e) =>
-                       setForm((f) => ({ ...f, work_accident: e.target.checked ? 1 : 0 }))} />
+                checked={form.work_accident === 1}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, work_accident: e.target.checked ? 1 : 0 }))} />
             </label>
 
             <label className="checkbox">
               Promoted in last 5 years
               <input name="promotion_last_5years" type="checkbox"
-                     checked={form.promotion_last_5years === 1}
-                     onChange={(e) =>
-                       setForm((f) => ({ ...f, promotion_last_5years: e.target.checked ? 1 : 0 }))} />
+                checked={form.promotion_last_5years === 1}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, promotion_last_5years: e.target.checked ? 1 : 0 }))} />
             </label>
 
             <div className="actions">
@@ -227,6 +285,109 @@ export default function App() {
         </main>
       )}
 
+      {view === "batch" && (
+        <main className="card">
+          <h2 className="section-title">Batch Prediction (CSV Upload)</h2>
+          <p className="muted" style={{ marginBottom: 16 }}>
+            Upload a CSV with columns: satisfaction_level, last_evaluation,
+            number_project, average_monthly_hours, time_spend_company,
+            work_accident, promotion_last_5years, department, salary.
+          </p>
+
+          <div className="batch-upload">
+            <input
+              type="file"
+              accept=".csv"
+              onChange={handleBatch}
+              disabled={batchLoading}
+            />
+            {batchLoading && <span className="muted">Scoring…</span>}
+          </div>
+
+          {batchError && <div className="error">{batchError}</div>}
+
+          {batchResult && (
+            <>
+              <div className="kpi-row">
+                <div className="kpi"><span>Rows scored</span><strong>{batchResult.rows}</strong></div>
+                <div className="kpi"><span>High risk</span><strong>{batchResult.high_risk}</strong></div>
+                <div className="kpi"><span>Medium risk</span><strong>{batchResult.medium_risk}</strong></div>
+                <div className="kpi"><span>Low risk</span><strong>{batchResult.low_risk}</strong></div>
+              </div>
+
+              <div className="actions">
+                <button type="button" onClick={downloadBatchCsv}>
+                  Download results CSV
+                </button>
+              </div>
+            </>
+          )}
+        </main>
+      )}
+
+      {view === "dashboard" && (
+        <main className="card">
+          <h2 className="section-title">Analytics Dashboard</h2>
+          {!analytics || analytics.total === 0 ? (
+            <p className="muted">
+              No predictions yet. Run a few predictions first to see charts.
+            </p>
+          ) : (
+            <>
+              <div className="kpi-row">
+                <div className="kpi"><span>Total predictions</span><strong>{analytics.total}</strong></div>
+                <div className="kpi"><span>Avg exit probability</span><strong>{(analytics.avg_probability * 100).toFixed(1)}%</strong></div>
+                <div className="kpi"><span>High-risk count</span><strong>{analytics.risk_distribution.find(r => r.name === "High")?.value ?? 0}</strong></div>
+              </div>
+
+              <div className="chart-grid">
+                <div className="chart-card">
+                  <h3>Risk distribution</h3>
+                  <ResponsiveContainer width="100%" height={240}>
+                    <PieChart>
+                      <Pie data={analytics.risk_distribution} dataKey="value"
+                        nameKey="name" outerRadius={85} label>
+                        {analytics.risk_distribution.map((_, i) => {
+                          const colors = ["#16a34a", "#f59e0b", "#ef4444"];
+                          return <Cell key={i} fill={colors[i % 3]} />;
+                        })}
+                      </Pie>
+                      <Tooltip />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+
+                <div className="chart-card">
+                  <h3>Predictions by department</h3>
+                  <ResponsiveContainer width="100%" height={240}>
+                    <BarChart data={analytics.by_department}>
+                      <CartesianGrid stroke="#26304d" vertical={false} />
+                      <XAxis dataKey="department" tick={{ fontSize: 11, fill: "#9aa6c4" }} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "#9aa6c4" }} />
+                      <Tooltip contentStyle={{ background: "#141a2e", border: "1px solid #26304d", borderRadius: 8 }} />
+                      <Bar dataKey="count" fill="#5b8cff" radius={[6, 6, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              <div className="chart-card" style={{ marginTop: 16 }}>
+                <h3>Probability trend (last 20)</h3>
+                <ResponsiveContainer width="100%" height={220}>
+                  <LineChart data={analytics.trend}>
+                    <CartesianGrid stroke="#26304d" vertical={false} />
+                    <XAxis dataKey="time" tick={{ fontSize: 11, fill: "#9aa6c4" }} />
+                    <YAxis domain={[0, 1]} tick={{ fontSize: 11, fill: "#9aa6c4" }} />
+                    <Tooltip contentStyle={{ background: "#141a2e", border: "1px solid #26304d", borderRadius: 8 }} />
+                    <Line type="monotone" dataKey="probability" stroke="#8a5bff" strokeWidth={2} dot={{ r: 3 }} />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </>
+          )}
+        </main>
+      )}
+
       {view === "history" && (
         <main className="card">
           <h2 className="section-title">Prediction History</h2>
@@ -263,30 +424,149 @@ export default function App() {
 
       {view === "model" && (
         <main className="card">
-          <h2 className="section-title">Model Card</h2>
           {!modelInfo ? (
-            <p className="muted">/model-info endpoint not added yet.</p>
+            <p className="muted">/model-info endpoint not available.</p>
           ) : (
-            <>
-              <div className="kv-grid">
-                <div><span>Model</span><strong>{modelInfo.model}</strong></div>
-                <div><span>CV ROC-AUC</span><strong>{modelInfo.cv_roc_auc}</strong></div>
-                <div><span>Test ROC-AUC</span><strong>{modelInfo.test_roc_auc}</strong></div>
-                <div><span>Precision (left)</span><strong>{modelInfo.precision_left}</strong></div>
-                <div><span>Recall (left)</span><strong>{modelInfo.recall_left}</strong></div>
-                <div><span>F1 (left)</span><strong>{modelInfo.f1_left}</strong></div>
+            <div className="mc">
+              {/* Header */}
+              <div className="mc-header">
+                <div>
+                  <div className="mc-badge">Production Model</div>
+                  <h2 className="mc-title">{modelInfo.model}</h2>
+                  <p className="mc-subtitle">{modelInfo.algorithm}</p>
+                </div>
+                <div className="mc-auc">
+                  <span>Test ROC-AUC</span>
+                  <strong>{modelInfo.metrics.test_roc_auc}</strong>
+                </div>
               </div>
-              <h3>Feature importance</h3>
-              <ul className="imp-list">
-                {Object.entries(modelInfo.feature_importance).map(([k, v]) => (
-                  <li key={k}><span>{k}</span><strong>{v}</strong></li>
+
+              {/* Metric cards */}
+              <div className="mc-metrics">
+                {[
+                  { label: "CV ROC-AUC", value: modelInfo.metrics.cv_roc_auc },
+                  { label: "Precision", value: modelInfo.metrics.precision_left },
+                  { label: "Recall", value: modelInfo.metrics.recall_left },
+                  { label: "F1 Score", value: modelInfo.metrics.f1_left },
+                  { label: "Accuracy", value: modelInfo.metrics.accuracy },
+                ].map((m) => (
+                  <div key={m.label} className="mc-metric">
+                    <span>{m.label}</span>
+                    <strong>{m.value}</strong>
+                  </div>
                 ))}
-              </ul>
-              <h3>Limitations</h3>
-              <ul className="lim-list">
-                {modelInfo.limitations.map((l, i) => <li key={i}>{l}</li>)}
-              </ul>
-            </>
+              </div>
+
+              {/* Two-column: Feature importance + Confusion matrix */}
+              <div className="mc-grid">
+                <div className="mc-panel mc-panel-full">
+                  <h3 className="mc-panel-title">Feature Importance</h3>
+                  <ResponsiveContainer width="100%" height={420}>
+                    <BarChart
+                      data={modelInfo.feature_importance}
+                      layout="vertical"
+                      margin={{ top: 8, right: 30, bottom: 8, left: 10 }}
+                      barCategoryGap="18%"
+                    >
+                      <CartesianGrid stroke="#26304d" horizontal={false} />
+                      <XAxis type="number" domain={[0, "dataMax"]} tick={{ fontSize: 11, fill: "#9aa6c4" }} />
+                      <YAxis
+                        type="category"
+                        dataKey="feature"
+                        width={170}
+                        interval={0}
+                        tick={{ fontSize: 11, fill: "#e8ecf8" }}
+                        tickFormatter={(v) =>
+                          v.replace("num__", "").replace("cat__", "").replace("department_", "dept_")
+                        }
+                      />
+                      <Tooltip
+                        cursor={{ fill: "rgba(91,140,255,0.12)" }}
+                        contentStyle={{
+                          background: "#141a2e",
+                          border: "1px solid #26304d",
+                          borderRadius: 8,
+                          color: "#e8ecf8",
+                        }}
+                      />
+                      <Bar
+                        dataKey="importance"
+                        fill="url(#barGradient)"
+                        radius={[0, 6, 6, 0]}
+                        activeBar={{ fill: "#a78bfa" }}
+                      >
+                        <defs>
+                          <linearGradient id="barGradient" x1="0" y1="0" x2="1" y2="0">
+                            <stop offset="0%" stopColor="#5b8cff" />
+                            <stop offset="100%" stopColor="#8a5bff" />
+                          </linearGradient>
+                        </defs>
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+
+                <div className="mc-panel mc-panel-full">
+                  <h3 className="mc-panel-title">Confusion Matrix (Test Set)</h3>
+
+                  <div className="cm-wrap">
+                    <div className="cm-grid">
+                      <div className="cm-col-head"></div>
+                      <div className="cm-col-head">Pred Stay (0)</div>
+                      <div className="cm-col-head">Pred Leave (1)</div>
+
+                      <div className="cm-row-head">Actual Stay (0)</div>
+                      <div className="cm-cell cm-tn">
+                        <strong>{modelInfo.confusion_matrix.true_stay_pred_stay}</strong>
+                        <span>True Negative</span>
+                      </div>
+                      <div className="cm-cell cm-fp">
+                        <strong>{modelInfo.confusion_matrix.true_stay_pred_leave}</strong>
+                        <span>False Positive</span>
+                      </div>
+
+                      <div className="cm-row-head">Actual Leave (1)</div>
+                      <div className="cm-cell cm-fn">
+                        <strong>{modelInfo.confusion_matrix.true_leave_pred_stay}</strong>
+                        <span>False Negative</span>
+                      </div>
+                      <div className="cm-cell cm-tp">
+                        <strong>{modelInfo.confusion_matrix.true_leave_pred_leave}</strong>
+                        <span>True Positive</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <p className="mc-note">
+                    Only <strong>29</strong> leavers missed out of <strong>714</strong>; only{" "}
+                    <strong>5</strong> false alarms out of <strong>2,286</strong> stayers.
+                  </p>
+                </div>
+              </div>
+
+              {/* Training data + Limitations */}
+              <div className="mc-grid">
+                <div className="mc-panel">
+                  <h3 className="mc-panel-title">Training Data</h3>
+                  <ul className="mc-list">
+                    <li><span>Source</span><strong>{modelInfo.training_data.source}</strong></li>
+                    <li><span>Rows</span><strong>{modelInfo.training_data.rows.toLocaleString()}</strong></li>
+                    <li><span>Features</span><strong>{modelInfo.training_data.features}</strong></li>
+                    <li><span>Target</span><strong>{modelInfo.training_data.target}</strong></li>
+                    <li><span>Class balance</span><strong>{modelInfo.training_data.class_balance}</strong></li>
+                  </ul>
+                </div>
+
+                <div className="mc-panel">
+                  <h3 className="mc-panel-title">Limitations</h3>
+                  <ul className="mc-limits">
+                    {modelInfo.limitations.map((l, i) => (
+                      <li key={i}>{l}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </div>
           )}
         </main>
       )}

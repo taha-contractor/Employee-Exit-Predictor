@@ -1,0 +1,6 @@
+satisfaction_level,last_evaluation,number_project,average_monthly_hours,time_spend_company,work_accident,promotion_last_5years,department,salary
+0.11,0.88,7,272,4,0,0,sales,medium
+0.80,0.86,5,262,6,0,0,sales,medium
+0.38,0.53,2,157,3,0,0,sales,low
+0.90,0.95,4,245,5,0,1,technical,high
+0.10,0.80,6,290,4,0,0,support,low
