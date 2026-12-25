@@ -1,9 +1,15 @@
-from fastapi import FastAPI
+from pathlib import Path
+import sys
+
+BASE_DIR = Path(__file__).resolve().parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+from fastapi import FastAPI, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import joblib
 import pandas as pd
-from fastapi import UploadFile, File
 import io
 from db import init_db, save_prediction, save_predictions_bulk, get_history
 from schemas import EmployeeInput, PredictionOutput
@@ -19,7 +25,8 @@ app.add_middleware(
 )
 
 # ---- Load model once at startup ----
-model = joblib.load("../model/model.pkl")
+MODEL_PATH = BASE_DIR.parent / "model" / "model.pkl"
+model = joblib.load(MODEL_PATH)
 FEATURE_NAMES = list(model.named_steps["pre"].get_feature_names_out())
 SALARY_MAP = {"low": 0, "medium": 1, "high": 2}
 
@@ -138,7 +145,7 @@ def model_info():
             {"feature": "promotion_last_5years", "importance": 0.0021},
         ],
         "training_data": {
-            "source": "HR_comma_sep.csv",
+            "source": "HR_Data.csv",
             "rows": 14999,
             "features": 9,
             "target": "left",
@@ -182,13 +189,13 @@ def analytics():
     # Average probability
     avg_prob = sum(r["probability"] for r in rows) / len(rows)
 
-    # Trend: last 20 predictions (chronological)
+    # Trend: last 20 predictions (chronological; rows are ordered newest-first)
     trend = [
         {
             "time": r["created_at"][11:19],
             "probability": r["probability"],
         }
-        for r in reversed(rows[-20:])
+        for r in reversed(rows[:20])
     ]
 
     return {
@@ -219,19 +226,17 @@ async def predict_batch(file: UploadFile = File(...)):
     if missing:
         return {"error": f"Missing columns: {missing}"}
 
-    # Encode salary as ordinal (same mapping used in training)
+    # Normalize and encode salary as ordinal (same mapping used in training)
     df_in = df.copy()
-    df_in["salary"] = df_in["salary"].map(SALARY_MAP)
+    df_in["department"] = df_in["department"].astype(str).str.strip()
+    df_in["salary"] = df_in["salary"].astype(str).str.strip().str.lower().map(SALARY_MAP)
     if df_in["salary"].isna().any():
         return {"error": "salary must be one of: low, medium, high"}
 
     probs = model.predict_proba(df_in[required])[:, 1]
     df["probability"] = probs.round(4)
     df["will_leave"] = (probs >= 0.5).astype(int)
-    df["risk_label"] = [
-        "High" if p >= 0.7 else "Medium" if p >= 0.4 else "Low"
-        for p in probs
-    ]
+    df["risk_label"] = [_risk_label(float(p)) for p in probs]
 
     # Save each scored row to SQLite so History + Dashboard include it
     bulk_rows = []
@@ -262,3 +267,8 @@ async def predict_batch(file: UploadFile = File(...)):
         "low_risk": int((df["risk_label"] == "Low").sum()),
         "csv": out.getvalue(),
     }
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="127.0.0.1", port=8000)

@@ -1,7 +1,8 @@
 import sqlite3
 from datetime import datetime
+from pathlib import Path
 
-DB = "predictions.db"
+DB = str(Path(__file__).resolve().parent / "predictions.db")
 
 def init_db():
     conn = sqlite3.connect(DB)

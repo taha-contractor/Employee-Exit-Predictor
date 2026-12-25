@@ -3,18 +3,20 @@ Reproducible training script for the HR Attrition model.
 Run from the model/ directory:  python train.py
 Outputs:  model/model.pkl
 """
+from pathlib import Path
 import pandas as pd
 import joblib
 
-from sklearn.model_selection import train_test_split, GridSearchCV, StratifiedKFold
+from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler, OneHotEncoder
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import classification_report, roc_auc_score
 
-DATA_PATH = "../data/HR_Data.csv"
-OUT_PATH = "model.pkl"
+BASE_DIR = Path(__file__).resolve().parent
+DATA_PATH = BASE_DIR.parent / "data" / "HR_Data.csv"
+OUT_PATH = BASE_DIR / "model.pkl"
 
 
 def load_and_clean(path: str) -> pd.DataFrame:

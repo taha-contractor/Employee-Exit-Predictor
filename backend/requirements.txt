@@ -6,3 +6,4 @@ pandas
 joblib
 numpy
 shap
+python-multipart
