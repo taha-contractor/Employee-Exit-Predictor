@@ -86,9 +86,7 @@ export default function App() {
     try {
       const fd = new FormData();
       fd.append("file", file);
-      const res = await axios.post(`${API}/predict/batch`, fd, {
-        headers: { "Content-Type": "multipart/form-data" },
-      });
+      const res = await axios.post(`${API}/predict/batch`, fd);
       if (res.data.error) {
         setBatchError(res.data.error);
       } else {
@@ -148,7 +146,7 @@ export default function App() {
   return (
     <div className="page">
       <header className="hero">
-        <h1>HR Attrition Predictor</h1>
+        <h1>Employee Exit Predictor</h1>
         <p>
           Enter employee details to estimate exit risk with the tuned Random Forest
           model (AUC 0.992).
